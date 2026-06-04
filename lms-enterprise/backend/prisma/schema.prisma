@@ -1,0 +1,416 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER & AUTHENTICATION MODELS
+// ============================================
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  password      String
+  firstName     String
+  lastName      String
+  avatar        String?
+  role          Role      @default(STUDENT)
+  isActive      Boolean   @default(true)
+  emailVerified Boolean   @default(false)
+  lastLogin     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  studentProfile    StudentProfile?
+  instructorProfile InstructorProfile?
+  adminProfile      AdminProfile?
+  enrollments       Enrollment[]
+  createdCourses    Course[]
+  completedLessons  LessonProgress[]
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+
+  @@index([email])
+  @@index([role])
+}
+
+enum Role {
+  STUDENT
+  INSTRUCTOR
+  ADMIN
+  SUPER_ADMIN
+}
+
+model StudentProfile {
+  id              String   @id @default(uuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id])
+  bio             String?
+  learningGoals   String[]
+  enrolledCourses Int      @default(0)
+  completedCourses Int     @default(0)
+  totalLearningHours Float @default(0)
+  certificates    Certificate[]
+
+  @@index([userId])
+}
+
+model InstructorProfile {
+  id              String   @id @default(uuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id])
+  bio             String?
+  expertise       String[]
+  rating          Float    @default(0)
+  totalStudents   Int      @default(0)
+  totalCourses    Int      @default(0)
+  courses         Course[]
+  earnings        Float    @default(0)
+
+  @@index([userId])
+}
+
+model AdminProfile {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id])
+  permissions String[]
+  department String?
+
+  @@index([userId])
+}
+
+// ============================================
+// COURSE MODELS
+// ============================================
+
+model Course {
+  id          String   @id @default(uuid())
+  title       String
+  slug        String   @unique
+  description String?
+  thumbnail   String?
+  level       CourseLevel @default(BEGINNER)
+  category    String
+  tags        String[]
+  price       Float    @default(0)
+  isPublished Boolean  @default(false)
+  isFeatured  Boolean  @default(false)
+  language    String   @default("en")
+  duration    Int      @default(0) // in minutes
+  instructorId String
+  instructor   InstructorProfile @relation(fields: [instructorId], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  modules       Module[]
+  enrollments   Enrollment[]
+  reviews       CourseReview[]
+  prerequisites Course[] @relation("CoursePrerequisites")
+  prerequisiteOf Course[] @relation("CoursePrerequisites")
+
+  @@index([slug])
+  @@index([category])
+  @@index([instructorId])
+  @@index([isPublished])
+}
+
+enum CourseLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  ALL_LEVELS
+}
+
+model Module {
+  id        String   @id @default(uuid())
+  courseId  String
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title     String
+  description String?
+  order     Int
+  duration  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lessons Lesson[]
+
+  @@index([courseId])
+}
+
+model Lesson {
+  id        String   @id @default(uuid())
+  moduleId  String
+  module    Module   @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  title     String
+  type      LessonType @default(VIDEO)
+  content   Json?
+  videoUrl  String?
+  duration  Int      @default(0) // in seconds
+  order     Int
+  isFree    Boolean  @default(false)
+  resources LessonResource[]
+  progress  LessonProgress[]
+  quizzes   Quiz[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([moduleId])
+}
+
+enum LessonType {
+  VIDEO
+  TEXT
+  QUIZ
+  ASSIGNMENT
+  LIVE
+}
+
+model LessonResource {
+  id        String   @id @default(uuid())
+  lessonId  String
+  lesson    Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  title     String
+  url       String
+  type      ResourceType
+  createdAt DateTime @default(now())
+
+  @@index([lessonId])
+}
+
+enum ResourceType {
+  PDF
+  DOCUMENT
+  LINK
+  CODE
+  ARCHIVE
+}
+
+// ============================================
+// ENROLLMENT & PROGRESS
+// ============================================
+
+model Enrollment {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  courseId  String
+  course    Course   @relation(fields: [courseId], references: [id])
+  status    EnrollmentStatus @default(ACTIVE)
+  progress  Float    @default(0)
+  startedAt DateTime @default(now())
+  completedAt DateTime?
+  certificate Certificate?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lessonProgress LessonProgress[]
+
+  @@unique([userId, courseId])
+  @@index([userId])
+  @@index([courseId])
+}
+
+enum EnrollmentStatus {
+  ACTIVE
+  COMPLETED
+  EXPIRED
+  CANCELLED
+}
+
+model LessonProgress {
+  id        String   @id @default(uuid())
+  enrollmentId String
+  enrollment Enrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  lessonId  String
+  lesson    Lesson   @relation(fields: [lessonId], references: [id])
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  status    ProgressStatus @default(NOT_STARTED)
+  viewedAt  DateTime?
+  completedAt DateTime?
+  score     Float?
+  attempts  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([enrollmentId, lessonId])
+  @@index([userId])
+  @@index([lessonId])
+}
+
+enum ProgressStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+// ============================================
+// QUIZ & ASSESSMENT
+// ============================================
+
+model Quiz {
+  id        String   @id @default(uuid())
+  lessonId  String   @unique
+  lesson    Lesson   @relation(fields: [lessonId], references: [id])
+  title     String
+  description String?
+  timeLimit Int?     // in minutes
+  passingScore Float @default(70)
+  questions QuizQuestion[]
+  attempts  QuizAttempt[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([lessonId])
+}
+
+model QuizQuestion {
+  id        String   @id @default(uuid())
+  quizId    String
+  quiz      Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  type      QuestionType
+  question  String
+  options   Json?    // For multiple choice
+  correctAnswer String
+  points    Int      @default(1)
+  order     Int
+  createdAt DateTime @default(now())
+
+  @@index([quizId])
+}
+
+enum QuestionType {
+  MULTIPLE_CHOICE
+  TRUE_FALSE
+  SHORT_ANSWER
+  ESSAY
+}
+
+model QuizAttempt {
+  id        String   @id @default(uuid())
+  quizId    String
+  quiz      Quiz     @relation(fields: [quizId], references: [id])
+  userId    String
+  answers   Json
+  score     Float
+  passed    Boolean
+  startedAt DateTime @default(now())
+  submittedAt DateTime
+
+  @@index([quizId])
+  @@index([userId])
+}
+
+// ============================================
+// CERTIFICATE
+// ============================================
+
+model Certificate {
+  id           String   @id @default(uuid())
+  enrollmentId String   @unique
+  enrollment   Enrollment @relation(fields: [enrollmentId], references: [id])
+  studentId    String
+  student      StudentProfile @relation(fields: [studentId], references: [id])
+  courseId     String
+  courseName   String
+  certificateUrl String?
+  issuedAt     DateTime @default(now())
+  expiresAt    DateTime?
+  credentialId String   @unique @default(uuid())
+
+  @@index([studentId])
+  @@index([credentialId])
+}
+
+// ============================================
+// REVIEW & RATING
+// ============================================
+
+model CourseReview {
+  id        String   @id @default(uuid())
+  courseId  String
+  course    Course   @relation(fields: [courseId], references: [id])
+  userId    String
+  rating    Int
+  comment   String?
+  isApproved Boolean @default(false)
+  helpful   Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, courseId])
+  @@index([courseId])
+}
+
+// ============================================
+// NOTIFICATION
+// ============================================
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  title     String
+  message   String
+  type      NotificationType
+  isRead    Boolean  @default(false)
+  link      String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([isRead])
+}
+
+enum NotificationType {
+  COURSE_UPDATE
+  NEW_LESSON
+  QUIZ_RESULT
+  CERTIFICATE_ISSUED
+  ANNOUNCEMENT
+  SYSTEM
+}
+
+// ============================================
+// ANALYTICS & AUDIT
+// ============================================
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+// ============================================
+// SYSTEM SETTINGS
+// ============================================
+
+model SystemSetting {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     Json
+  category  String
+  updatedAt DateTime @updatedAt
+
+  @@index([category])
+}
